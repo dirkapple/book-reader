@@ -440,6 +440,71 @@
       el.hidden = false;
       setTimeout(() => { el.hidden = true; }, 5000);
     }
+
+    // === directory & file opening ===
+    async function openDirectory() {
+      let handle;
+      try {
+        handle = await window.showDirectoryPicker();
+      } catch (e) {
+        if (e.name === "AbortError") return;
+        showError("无法打开目录：" + e.message);
+        return;
+      }
+      state.dirHandle = handle;
+      state.dirName = handle.name;
+      state.files = [];
+      for await (const entry of handle.values()) {
+        if (entry.kind === "file" && /\.txt$/i.test(entry.name)) {
+          state.files.push({ name: entry.name, handle: entry });
+        }
+      }
+      state.files.sort((a, b) => a.name.localeCompare(b.name, "zh"));
+      renderLibrary();
+      showView("view-library");
+    }
+
+    async function openBook(fileEntry) {
+      let file;
+      try {
+        file = await fileEntry.handle.getFile();
+      } catch (e) {
+        showError("文件读取失败：" + e.message);
+        return;
+      }
+      const buf = await file.arrayBuffer();
+      const { text, suspicious } = decodeBuffer(buf);
+      if (suspicious) showError("可能编码异常，文字或有乱码");
+      const fallbackTitle = fileEntry.name.replace(/\.txt$/i, "");
+      const chapters = parseChapters(text, fallbackTitle);
+      const startIndex = Math.min(loadProgress(state.dirName, fileEntry.name), chapters.length - 1);
+      state.currentBook = {
+        dirName: state.dirName,
+        fileName: fileEntry.name,
+        chapters,
+        index: Math.max(0, startIndex),
+      };
+      pushRecent(state.dirName, fileEntry.name);
+      renderReader();
+      showView("view-reader");
+    }
+
+    async function onRecentClick(rec) {
+      // 没有目录句柄 → 引导用户重新选目录
+      if (!state.dirHandle || state.dirName !== rec.dir) {
+        await openDirectory();
+        if (!state.dirHandle || state.dirName !== rec.dir) {
+          // 用户选了别的目录或取消
+          return;
+        }
+      }
+      const f = state.files.find(x => x.name === rec.file);
+      if (!f) {
+        showError(`目录中找不到 ${rec.file}`);
+        return;
+      }
+      openBook(f);
+    }
   </script>
 </body>
 </html>
