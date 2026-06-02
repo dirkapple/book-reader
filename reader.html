@@ -512,7 +512,10 @@
       document.getElementById("link-change-dir").addEventListener("click", e => {
         e.preventDefault(); openDirectory();
       });
-      document.getElementById("btn-switch").addEventListener("click", openDirectory);
+      document.getElementById("btn-switch").addEventListener("click", () => {
+        if (state.dirHandle) showView("view-library");
+        else openDirectory();
+      });
 
       document.getElementById("btn-prev-chapter").addEventListener("click",
         () => goToChapter(state.currentBook.index - 1));
