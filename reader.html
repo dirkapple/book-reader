@@ -5,7 +5,9 @@
   <title>本地小说阅读器</title>
   <style>
     :root {
-      --bg: #f4ecd8;
+      --bg-page: #e8e0cf;
+      --bg-reader: #f4ecd8;
+      --bg: var(--bg-page);
       --text: #333;
       --title: #222;
       --muted: #888;
@@ -65,6 +67,14 @@
     .library-list .book-progress { color: var(--muted); font-size: 13px; margin-top: 8px; }
 
     /* --- 阅读页 --- */
+    #view-reader { padding: 40px 20px; }
+    .reader-card {
+      background: var(--bg-reader);
+      max-width: calc(var(--max-width) + 120px);
+      margin: 0 auto;
+      box-shadow: var(--card-shadow);
+      border-radius: 4px;
+    }
     .breadcrumb {
       padding: 16px 40px; color: var(--muted); font-size: 14px;
       border-bottom: 1px solid #ddd;
@@ -84,8 +94,8 @@
     .reader-content p { text-indent: 2em; margin: 0 0 1em; }
     .chapter-nav {
       display: flex; justify-content: space-between;
-      max-width: var(--max-width); margin: 0 auto 60px;
-      padding: 0 60px;
+      max-width: var(--max-width); margin: 0 auto;
+      padding: 0 60px 40px;
     }
     .chapter-nav button {
       background: var(--card-bg); border: 1px solid #ccc;
@@ -192,15 +202,17 @@
 
   <!-- 阅读页 -->
   <section id="view-reader" class="view" hidden>
-    <nav class="breadcrumb">
-      <span>首页</span> ›
-      <span id="bc-book"></span> ›
-      <span id="bc-chapter"></span>
-    </nav>
-    <article id="reader-content" class="reader-content"></article>
-    <div class="chapter-nav">
-      <button id="btn-prev-chapter">上一章</button>
-      <button id="btn-next-chapter">下一章</button>
+    <div class="reader-card">
+      <nav class="breadcrumb">
+        <span>首页</span> ›
+        <span id="bc-book"></span> ›
+        <span id="bc-chapter"></span>
+      </nav>
+      <article id="reader-content" class="reader-content"></article>
+      <div class="chapter-nav">
+        <button id="btn-prev-chapter">上一章</button>
+        <button id="btn-next-chapter">下一章</button>
+      </div>
     </div>
     <div class="toolbar">
       <button id="btn-toc"      class="tool-btn">📖<br>目录</button>
