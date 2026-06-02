@@ -308,6 +308,39 @@
         return { text: utf8, encoding: "utf-8", suspicious: true };
       }
     }
+
+    // === parse ===
+    const CHAPTER_RE = /^\s*第[一二三四五六七八九十百千万零〇0-9]+章[\s\S]{0,30}?$/;
+
+    function parseChapters(text, fallbackTitle) {
+      const lines = text.split(/\r?\n/);
+      const chapters = [];
+      let current = null;
+
+      for (const line of lines) {
+        if (CHAPTER_RE.test(line)) {
+          if (current) chapters.push(current);
+          current = { index: chapters.length, title: line.trim(), contentLines: [] };
+        } else if (current) {
+          current.contentLines.push(line);
+        }
+        // 标题前的内容丢弃（前言一般极少）
+      }
+      if (current) chapters.push(current);
+
+      if (chapters.length === 0) {
+        return [{
+          index: 0,
+          title: fallbackTitle,
+          content: text.trim(),
+        }];
+      }
+      return chapters.map(c => ({
+        index: c.index,
+        title: c.title,
+        content: c.contentLines.join("\n").trim(),
+      }));
+    }
   </script>
 </body>
 </html>
