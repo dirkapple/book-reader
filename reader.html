@@ -255,7 +255,39 @@
   </div>
 
   <script>
-    /* === JS placeholder, filled in Tasks 3-10 === */
+    // === storage ===
+    const DEFAULT_SETTINGS = { fontSize: 18, lineHeight: 1.8, maxWidth: 720 };
+
+    function loadSettings() {
+      try {
+        const raw = localStorage.getItem("settings");
+        if (!raw) return { ...DEFAULT_SETTINGS };
+        return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+      } catch { return { ...DEFAULT_SETTINGS }; }
+    }
+    function saveSettings(s) {
+      localStorage.setItem("settings", JSON.stringify(s));
+    }
+
+    function loadRecent() {
+      try { return JSON.parse(localStorage.getItem("recent") || "[]"); }
+      catch { return []; }
+    }
+    function pushRecent(dir, file) {
+      let r = loadRecent().filter(x => !(x.dir === dir && x.file === file));
+      r.unshift({ dir, file, lastOpenedAt: Date.now() });
+      r = r.slice(0, 10);
+      localStorage.setItem("recent", JSON.stringify(r));
+    }
+
+    function progressKey(dir, file) { return `progress:${dir}/${file}`; }
+    function loadProgress(dir, file) {
+      const v = localStorage.getItem(progressKey(dir, file));
+      return v == null ? 0 : parseInt(v, 10) || 0;
+    }
+    function saveProgress(dir, file, chapterIndex) {
+      localStorage.setItem(progressKey(dir, file), String(chapterIndex));
+    }
   </script>
 </body>
 </html>
