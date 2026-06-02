@@ -465,14 +465,14 @@
     }
 
     async function openBook(fileEntry) {
-      let file;
+      let file, buf;
       try {
         file = await fileEntry.handle.getFile();
+        buf = await file.arrayBuffer();
       } catch (e) {
         showError("文件读取失败：" + e.message);
         return;
       }
-      const buf = await file.arrayBuffer();
       const { text, suspicious } = decodeBuffer(buf);
       if (suspicious) showError("可能编码异常，文字或有乱码");
       const fallbackTitle = fileEntry.name.replace(/\.txt$/i, "");
@@ -484,9 +484,9 @@
         chapters,
         index: Math.max(0, startIndex),
       };
-      pushRecent(state.dirName, fileEntry.name);
       renderReader();
       showView("view-reader");
+      pushRecent(state.dirName, fileEntry.name);
     }
 
     async function onRecentClick(rec) {
