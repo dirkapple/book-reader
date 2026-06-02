@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>本地小说阅读器</title>
+  <style>
+    /* === CSS placeholder, filled in Task 2 === */
+  </style>
+</head>
+<body>
+  <!-- 欢迎页 -->
+  <section id="view-welcome" class="view">
+    <div class="welcome-box">
+      <h1>本地小说阅读器</h1>
+      <button id="btn-open-dir" class="primary-btn">打开文件夹</button>
+      <div id="recent-list" class="recent-list"></div>
+    </div>
+  </section>
+
+  <!-- 书目页 -->
+  <section id="view-library" class="view" hidden>
+    <header class="library-header">
+      <span id="library-dir-name"></span>
+      <a href="#" id="link-change-dir">换个目录</a>
+    </header>
+    <ul id="library-list" class="library-list"></ul>
+  </section>
+
+  <!-- 阅读页 -->
+  <section id="view-reader" class="view" hidden>
+    <nav class="breadcrumb">
+      <span>首页</span> ›
+      <span id="bc-book"></span> ›
+      <span id="bc-chapter"></span>
+    </nav>
+    <article id="reader-content" class="reader-content"></article>
+    <div class="chapter-nav">
+      <button id="btn-prev-chapter">上一章</button>
+      <button id="btn-next-chapter">下一章</button>
+    </div>
+    <div class="toolbar">
+      <button id="btn-toc"      class="tool-btn">📖<br>目录</button>
+      <button id="btn-settings" class="tool-btn">⚙<br>设置</button>
+      <button id="btn-switch"   class="tool-btn">🔄<br>换书</button>
+    </div>
+    <div id="error-banner" class="error-banner" hidden></div>
+  </section>
+
+  <!-- 目录覆盖层 -->
+  <div id="toc-overlay" class="overlay" hidden>
+    <div class="overlay-card">
+      <header>
+        <span id="toc-book-name"></span>
+        <button id="btn-toc-close" class="icon-btn">×</button>
+      </header>
+      <ul id="toc-list"></ul>
+    </div>
+  </div>
+
+  <!-- 设置面板 -->
+  <div id="settings-popover" class="popover" hidden>
+    <header>
+      <span>阅读设置</span>
+      <button id="btn-settings-close" class="icon-btn">×</button>
+    </header>
+    <div class="setting-row">
+      <label>字号</label>
+      <div id="setting-font-size" class="seg-group" data-key="fontSize">
+        <button data-value="14">14</button>
+        <button data-value="16">16</button>
+        <button data-value="18">18</button>
+        <button data-value="20">20</button>
+        <button data-value="22">22</button>
+      </div>
+    </div>
+    <div class="setting-row">
+      <label>行距</label>
+      <div id="setting-line-height" class="seg-group" data-key="lineHeight">
+        <button data-value="1.6">1.6</button>
+        <button data-value="1.8">1.8</button>
+        <button data-value="2.0">2.0</button>
+      </div>
+    </div>
+    <div class="setting-row">
+      <label>宽度</label>
+      <div id="setting-max-width" class="seg-group" data-key="maxWidth">
+        <button data-value="640">窄</button>
+        <button data-value="720">中</button>
+        <button data-value="880">宽</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /* === JS placeholder, filled in Tasks 3-10 === */
+  </script>
+</body>
+</html>
