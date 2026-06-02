@@ -348,11 +348,10 @@
           content: text.trim(),
         }];
       }
-      return chapters.map(c => ({
-        index: c.index,
-        title: c.title,
-        content: c.contentLines.join("\n").trim(),
-      }));
+      return chapters
+        .map(c => ({ title: c.title, content: c.contentLines.join("\n").trim() }))
+        .filter(c => c.content.length > 0)
+        .map((c, i) => ({ index: i, title: c.title, content: c.content }));
     }
 
     // === views ===
