@@ -179,6 +179,11 @@
     .seg-group button.active {
       background: var(--accent); color: #fff; border-color: var(--accent);
     }
+    .datafile-btn {
+      background: #f5f5f5; border: 1px solid #ddd;
+      padding: 4px 10px; border-radius: 4px; font-size: 13px;
+    }
+    .datafile-status { color: var(--muted); font-size: 12px; margin-top: 8px; word-break: break-all; }
   </style>
 </head>
 <body>
@@ -265,41 +270,77 @@
         <button data-value="880">宽</button>
       </div>
     </div>
+    <div class="setting-row">
+      <label>数据</label>
+      <button id="btn-bind-datafile" class="datafile-btn">绑定本地文件…</button>
+    </div>
+    <div id="datafile-status" class="datafile-status"></div>
   </div>
 
   <script>
     // === storage ===
     const DEFAULT_SETTINGS = { fontSize: 18, lineHeight: 1.8, maxWidth: 720 };
 
-    function loadSettings() {
+    // 唯一内存数据源：{ settings, recent: [...], progress: {"dir/file": idx} }
+    let dataStore = { settings: { ...DEFAULT_SETTINGS }, recent: [], progress: {} };
+    let dataFileHandle = null;   // 绑定的 reader-data.json handle；null 则用 localStorage
+
+    function loadFromLocalStorage() {
+      const out = { settings: { ...DEFAULT_SETTINGS }, recent: [], progress: {} };
       try {
         const raw = localStorage.getItem("settings");
-        if (!raw) return { ...DEFAULT_SETTINGS };
-        return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
-      } catch { return { ...DEFAULT_SETTINGS }; }
-    }
-    function saveSettings(s) {
-      localStorage.setItem("settings", JSON.stringify(s));
+        if (raw) Object.assign(out.settings, JSON.parse(raw));
+      } catch {}
+      try { out.recent = JSON.parse(localStorage.getItem("recent") || "[]"); } catch {}
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith("progress:")) {
+          const v = parseInt(localStorage.getItem(k), 10);
+          if (!isNaN(v)) out.progress[k.slice(9)] = v;
+        }
+      }
+      return out;
     }
 
-    function loadRecent() {
-      try { return JSON.parse(localStorage.getItem("recent") || "[]"); }
-      catch { return []; }
+    async function flush() {
+      if (dataFileHandle) {
+        try {
+          const w = await dataFileHandle.createWritable();
+          await w.write(JSON.stringify(dataStore, null, 2));
+          await w.close();
+          return;
+        } catch (e) {
+          showError("写入数据文件失败：" + e.message);
+        }
+      }
+      // 兜底：仍写 localStorage（仅在未绑定文件或写文件失败时）
+      try {
+        localStorage.setItem("settings", JSON.stringify(dataStore.settings));
+        localStorage.setItem("recent", JSON.stringify(dataStore.recent));
+        for (const k of Object.keys(dataStore.progress)) {
+          localStorage.setItem("progress:" + k, String(dataStore.progress[k]));
+        }
+      } catch {}
     }
+
+    function loadSettings() { return { ...dataStore.settings }; }
+    function saveSettings(s) { dataStore.settings = { ...s }; flush(); }
+
+    function loadRecent() { return dataStore.recent.slice(); }
     function pushRecent(dir, file) {
-      let r = loadRecent().filter(x => !(x.dir === dir && x.file === file));
+      const r = dataStore.recent.filter(x => !(x.dir === dir && x.file === file));
       r.unshift({ dir, file, lastOpenedAt: Date.now() });
-      r = r.slice(0, 10);
-      localStorage.setItem("recent", JSON.stringify(r));
+      dataStore.recent = r.slice(0, 10);
+      flush();
     }
 
-    function progressKey(dir, file) { return `progress:${dir}/${file}`; }
     function loadProgress(dir, file) {
-      const v = localStorage.getItem(progressKey(dir, file));
-      return v == null ? 0 : parseInt(v, 10) || 0;
+      const v = dataStore.progress[`${dir}/${file}`];
+      return typeof v === "number" ? v : 0;
     }
     function saveProgress(dir, file, chapterIndex) {
-      localStorage.setItem(progressKey(dir, file), String(chapterIndex));
+      dataStore.progress[`${dir}/${file}`] = chapterIndex;
+      flush();
     }
 
     // === idb (directory handle persistence) ===
@@ -330,6 +371,61 @@
         req.onsuccess = () => resolve(req.result || null);
         req.onerror = () => reject(req.error);
       });
+    }
+
+    // === data file binding ===
+    const DATAFILE_KEY = "__datafile__";
+
+    async function ensurePermission(handle, mode) {
+      let perm = await handle.queryPermission({ mode });
+      if (perm === "granted") return true;
+      try { perm = await handle.requestPermission({ mode }); } catch { perm = "denied"; }
+      return perm === "granted";
+    }
+
+    async function bindDataFile() {
+      let handle;
+      try {
+        handle = await window.showSaveFilePicker({
+          suggestedName: "reader-data.json",
+          types: [{ description: "Reader data", accept: { "application/json": [".json"] } }],
+        });
+      } catch (e) {
+        if (e.name === "AbortError") return;
+        showError("绑定失败：" + e.message);
+        return;
+      }
+      dataFileHandle = handle;
+      try { await idbPutHandle(DATAFILE_KEY, handle); } catch {}
+      await flush();
+      showError("已绑定数据文件：" + handle.name);
+    }
+
+    async function tryRestoreDataFile() {
+      let handle = null;
+      try { handle = await idbGetHandle(DATAFILE_KEY); } catch {}
+      if (!handle) return false;
+      const ok = await ensurePermission(handle, "readwrite");
+      if (!ok) return false;
+      try {
+        const file = await handle.getFile();
+        const text = await file.text();
+        if (text.trim()) {
+          const obj = JSON.parse(text);
+          if (obj && typeof obj === "object") {
+            dataStore = {
+              settings: { ...DEFAULT_SETTINGS, ...(obj.settings || {}) },
+              recent: Array.isArray(obj.recent) ? obj.recent : [],
+              progress: obj.progress && typeof obj.progress === "object" ? obj.progress : {},
+            };
+          }
+        }
+        dataFileHandle = handle;
+        return true;
+      } catch (e) {
+        showError("读取数据文件失败：" + e.message);
+        return false;
+      }
     }
 
     // === decode ===
@@ -590,6 +686,10 @@
       document.getElementById("btn-settings-close").addEventListener("click", () => {
         document.getElementById("settings-popover").hidden = true;
       });
+      document.getElementById("btn-bind-datafile").addEventListener("click", async () => {
+        await bindDataFile();
+        renderDataFileStatus();
+      });
 
       // 设置面板分段按钮
       for (const group of document.querySelectorAll(".seg-group")) {
@@ -644,13 +744,26 @@
     function toggleSettings() {
       const el = document.getElementById("settings-popover");
       el.hidden = !el.hidden;
+      if (!el.hidden) renderDataFileStatus();
+    }
+
+    function renderDataFileStatus() {
+      const el = document.getElementById("datafile-status");
+      el.textContent = dataFileHandle
+        ? `已绑定：${dataFileHandle.name}`
+        : "未绑定（数据存于浏览器）";
     }
 
     // === startup ===
-    function init() {
+    async function init() {
+      // 先尝试从已绑定的数据文件恢复
+      const restored = await tryRestoreDataFile();
+      if (!restored) dataStore = loadFromLocalStorage();
+
       applySettings(loadSettings());
       renderWelcome();
       bindEvents();
+      renderDataFileStatus();
       showView("view-welcome");
     }
     init();
