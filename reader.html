@@ -505,6 +505,91 @@
       }
       openBook(f);
     }
+
+    // === events ===
+    function bindEvents() {
+      document.getElementById("btn-open-dir").addEventListener("click", openDirectory);
+      document.getElementById("link-change-dir").addEventListener("click", e => {
+        e.preventDefault(); openDirectory();
+      });
+      document.getElementById("btn-switch").addEventListener("click", openDirectory);
+
+      document.getElementById("btn-prev-chapter").addEventListener("click",
+        () => goToChapter(state.currentBook.index - 1));
+      document.getElementById("btn-next-chapter").addEventListener("click",
+        () => goToChapter(state.currentBook.index + 1));
+
+      document.getElementById("btn-toc").addEventListener("click", openToc);
+      document.getElementById("btn-toc-close").addEventListener("click", closeToc);
+
+      document.getElementById("btn-settings").addEventListener("click", toggleSettings);
+      document.getElementById("btn-settings-close").addEventListener("click", () => {
+        document.getElementById("settings-popover").hidden = true;
+      });
+
+      // 设置面板分段按钮
+      for (const group of document.querySelectorAll(".seg-group")) {
+        group.addEventListener("click", e => {
+          const btn = e.target.closest("button[data-value]");
+          if (!btn) return;
+          const key = group.dataset.key;
+          const raw = btn.dataset.value;
+          const val = (key === "lineHeight") ? parseFloat(raw) : parseInt(raw, 10);
+          const s = loadSettings();
+          s[key] = val;
+          saveSettings(s);
+          applySettings(s);
+        });
+      }
+
+      // 键盘
+      document.addEventListener("keydown", e => {
+        if (e.key === "Escape") {
+          document.getElementById("toc-overlay").hidden = true;
+          document.getElementById("settings-popover").hidden = true;
+          return;
+        }
+        if (!state.currentBook) return;
+        if (document.getElementById("view-reader").hidden) return;
+        if (e.key === "ArrowLeft")  goToChapter(state.currentBook.index - 1);
+        if (e.key === "ArrowRight") goToChapter(state.currentBook.index + 1);
+      });
+    }
+
+    function openToc() {
+      const book = state.currentBook;
+      if (!book) return;
+      document.getElementById("toc-book-name").textContent =
+        book.fileName.replace(/\.txt$/i, "");
+      const ul = document.getElementById("toc-list");
+      ul.innerHTML = book.chapters.map((c, i) =>
+        `<li data-i="${i}" class="${i === book.index ? 'current' : ''}">${escapeHtml(c.title)}</li>`
+      ).join("");
+      for (const li of ul.querySelectorAll("li")) {
+        li.addEventListener("click", () => {
+          goToChapter(parseInt(li.dataset.i, 10));
+          closeToc();
+        });
+      }
+      document.getElementById("toc-overlay").hidden = false;
+    }
+    function closeToc() {
+      document.getElementById("toc-overlay").hidden = true;
+    }
+
+    function toggleSettings() {
+      const el = document.getElementById("settings-popover");
+      el.hidden = !el.hidden;
+    }
+
+    // === startup ===
+    function init() {
+      applySettings(loadSettings());
+      renderWelcome();
+      bindEvents();
+      showView("view-welcome");
+    }
+    init();
   </script>
 </body>
 </html>
