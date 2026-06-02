@@ -302,6 +302,36 @@
       localStorage.setItem(progressKey(dir, file), String(chapterIndex));
     }
 
+    // === idb (directory handle persistence) ===
+    const IDB_NAME = "reader-idb";
+    const IDB_STORE = "handles";
+    function idbOpen() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = () => req.result.createObjectStore(IDB_STORE);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+    async function idbPutHandle(dirName, handle) {
+      const db = await idbOpen();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE, "readwrite");
+        tx.objectStore(IDB_STORE).put(handle, dirName);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+    async function idbGetHandle(dirName) {
+      const db = await idbOpen();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE, "readonly");
+        const req = tx.objectStore(IDB_STORE).get(dirName);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
     // === decode ===
     function decodeBuffer(buf) {
       // 先试 UTF-8
@@ -463,6 +493,10 @@
         showError("无法打开目录：" + e.message);
         return;
       }
+      await loadDirectory(handle);
+    }
+
+    async function loadDirectory(handle) {
       state.dirHandle = handle;
       state.dirName = handle.name;
       state.files = [];
@@ -472,6 +506,7 @@
         }
       }
       state.files.sort((a, b) => a.name.localeCompare(b.name, "zh"));
+      try { await idbPutHandle(handle.name, handle); } catch {}
       renderLibrary();
       showView("view-library");
     }
@@ -502,20 +537,34 @@
     }
 
     async function onRecentClick(rec) {
-      // 没有目录句柄 → 引导用户重新选目录
-      if (!state.dirHandle || state.dirName !== rec.dir) {
-        await openDirectory();
-        if (!state.dirHandle || state.dirName !== rec.dir) {
-          // 用户选了别的目录或取消
-          return;
+      // 已有当前目录句柄 → 直接打开
+      if (state.dirHandle && state.dirName === rec.dir) {
+        const f = state.files.find(x => x.name === rec.file);
+        if (!f) { showError(`目录中找不到 ${rec.file}`); return; }
+        return openBook(f);
+      }
+      // 否则尝试从 IDB 恢复
+      let handle = null;
+      try { handle = await idbGetHandle(rec.dir); } catch {}
+      if (handle) {
+        let perm = await handle.queryPermission({ mode: "read" });
+        if (perm !== "granted") {
+          try { perm = await handle.requestPermission({ mode: "read" }); }
+          catch { perm = "denied"; }
+        }
+        if (perm === "granted") {
+          await loadDirectory(handle);
+          const f = state.files.find(x => x.name === rec.file);
+          if (!f) { showError(`目录中找不到 ${rec.file}`); return; }
+          return openBook(f);
         }
       }
-      const f = state.files.find(x => x.name === rec.file);
-      if (!f) {
-        showError(`目录中找不到 ${rec.file}`);
-        return;
+      // 兜底：引导重选目录
+      await openDirectory();
+      if (state.dirHandle && state.dirName === rec.dir) {
+        const f = state.files.find(x => x.name === rec.file);
+        if (f) openBook(f);
       }
-      openBook(f);
     }
 
     // === events ===
