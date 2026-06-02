@@ -288,6 +288,26 @@
     function saveProgress(dir, file, chapterIndex) {
       localStorage.setItem(progressKey(dir, file), String(chapterIndex));
     }
+
+    // === decode ===
+    function decodeBuffer(buf) {
+      // 先试 UTF-8
+      const utf8 = new TextDecoder("utf-8", { fatal: false }).decode(buf);
+      const replaceCount = (utf8.match(/�/g) || []).length;
+      const ratio = utf8.length ? replaceCount / utf8.length : 0;
+      if (ratio < 0.01) return { text: utf8, encoding: "utf-8", suspicious: false };
+
+      // 回退 GBK
+      try {
+        const gbk = new TextDecoder("gbk").decode(buf);
+        const gbkReplaceCount = (gbk.match(/�/g) || []).length;
+        const gbkRatio = gbk.length ? gbkReplaceCount / gbk.length : 0;
+        if (gbkRatio < 0.01) return { text: gbk, encoding: "gbk", suspicious: false };
+        return { text: gbk, encoding: "gbk", suspicious: true };
+      } catch {
+        return { text: utf8, encoding: "utf-8", suspicious: true };
+      }
+    }
   </script>
 </body>
 </html>
