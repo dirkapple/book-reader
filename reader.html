@@ -56,6 +56,12 @@
     }
     .recent-list .recent-item:hover { background: rgba(0,0,0,0.04); }
     .recent-list .recent-meta { color: var(--muted); font-size: 13px; }
+    .recent-line { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .recent-title { flex: 1; }
+    .recent-tag { font-size: 11px; padding: 2px 8px; border-radius: 10px; flex-shrink: 0; }
+    .tag-ready { background: #d8efd5; color: #2c662d; }
+    .tag-grant { background: #fff3cd; color: #856404; }
+    .tag-pick  { background: #f5d4d0; color: #983931; }
     .restore-banner {
       background: #fff7e0; border: 1px solid #e8d894;
       padding: 10px 14px; border-radius: 6px;
@@ -641,6 +647,16 @@
       if (inRd && document.activeElement !== inRd) inRd.value = s.bgReader;
     }
 
+    async function recentItemStatus(rec) {
+      // 同会话已经在用同名目录
+      if (state.dirHandle && state.dirName === rec.dir) return "ready";
+      let handle = null;
+      try { handle = await idbGetHandle(rec.dir); } catch {}
+      if (!handle) return "need-pick";
+      const perm = await handle.queryPermission({ mode: "read" });
+      return perm === "granted" ? "ready" : "need-grant";
+    }
+
     function renderWelcome() {
       const recent = loadRecent();
       const box = document.getElementById("recent-list");
@@ -654,7 +670,10 @@
       if (recent.length > 0) {
         parts.push("<h3>最近打开</h3>" + recent.map((r, i) =>
           `<div class="recent-item" data-i="${i}">
-             <div>${escapeHtml(r.file)}</div>
+             <div class="recent-line">
+               <span class="recent-title">${escapeHtml(r.file)}</span>
+               <span class="recent-tag" data-i="${i}"></span>
+             </div>
              <div class="recent-meta">${escapeHtml(r.dir)}</div>
            </div>`
         ).join(""));
@@ -668,6 +687,15 @@
       for (const el of box.querySelectorAll(".recent-item")) {
         el.addEventListener("click", () => onRecentClick(recent[parseInt(el.dataset.i,10)]));
       }
+      // 异步标注每项的状态
+      recent.forEach(async (r, i) => {
+        const status = await recentItemStatus(r);
+        const tag = box.querySelector(`.recent-tag[data-i="${i}"]`);
+        if (!tag) return;
+        if (status === "ready")           { tag.textContent = "直达"; tag.className = "recent-tag tag-ready"; }
+        else if (status === "need-grant") { tag.textContent = "1 步授权"; tag.className = "recent-tag tag-grant"; }
+        else                              { tag.textContent = "需选目录"; tag.className = "recent-tag tag-pick"; }
+      });
     }
 
     function renderLibrary() {
