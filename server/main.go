@@ -51,39 +51,65 @@ func main() {
 		})
 	})
 
-	mux.HandleFunc("/api/list", func(w http.ResponseWriter, r *http.Request) {
-		entries, err := os.ReadDir(booksDir)
+	// /api/tree?dir=<rel>  返回 dir 下的子文件夹+txt（仅当层，不递归）
+	mux.HandleFunc("/api/tree", func(w http.ResponseWriter, r *http.Request) {
+		rel := r.URL.Query().Get("dir")
+		target, err := safeJoin(booksDir, rel)
 		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		entries, err := os.ReadDir(target)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				writeErr(w, 404, "dir not found")
+				return
+			}
 			writeErr(w, 500, err.Error())
 			return
 		}
+		var dirs []map[string]any
 		var files []map[string]any
 		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), ".") {
+				continue
+			}
 			if e.IsDir() {
-				continue
+				dirs = append(dirs, map[string]any{
+					"name": e.Name(),
+					"path": joinRel(rel, e.Name()),
+				})
+			} else if strings.HasSuffix(strings.ToLower(e.Name()), ".txt") {
+				info, _ := e.Info()
+				files = append(files, map[string]any{
+					"name": e.Name(),
+					"path": joinRel(rel, e.Name()),
+					"size": info.Size(),
+				})
 			}
-			if !strings.HasSuffix(strings.ToLower(e.Name()), ".txt") {
-				continue
-			}
-			info, _ := e.Info()
-			files = append(files, map[string]any{
-				"name": e.Name(),
-				"size": info.Size(),
-			})
 		}
-		sort.Slice(files, func(i, j int) bool {
-			return files[i]["name"].(string) < files[j]["name"].(string)
+		sort.Slice(dirs,  func(i, j int) bool { return dirs[i]["name"].(string)  < dirs[j]["name"].(string) })
+		sort.Slice(files, func(i, j int) bool { return files[i]["name"].(string) < files[j]["name"].(string) })
+		writeJSON(w, map[string]any{
+			"dir":   rel,
+			"dirs":  dirs,
+			"files": files,
 		})
-		writeJSON(w, map[string]any{"books": files, "dirName": filepath.Base(booksDir)})
 	})
 
+	// /api/file/<path>  path 可包含 / 子目录
 	mux.HandleFunc("/api/file/", func(w http.ResponseWriter, r *http.Request) {
-		name := strings.TrimPrefix(r.URL.Path, "/api/file/")
-		if name == "" || strings.Contains(name, "/") || strings.Contains(name, "..") {
-			writeErr(w, 400, "bad name")
+		rel := strings.TrimPrefix(r.URL.Path, "/api/file/")
+		if rel == "" {
+			writeErr(w, 400, "no path")
 			return
 		}
-		path := filepath.Join(booksDir, name)
+		// URL.Path 已经 percent-decoded
+		path, err := safeJoin(booksDir, rel)
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
@@ -220,4 +246,36 @@ func utf8RuneCount(s string) int {
 		n++
 	}
 	return n
+}
+
+// safeJoin: 阻止 rel 跳出 base（防 ../escape）。rel 用 / 分隔。
+func safeJoin(base, rel string) (string, error) {
+	rel = strings.TrimPrefix(rel, "/")
+	if rel == "" {
+		return base, nil
+	}
+	if strings.Contains(rel, "..") {
+		return "", errors.New("invalid path")
+	}
+	full := filepath.Join(base, filepath.FromSlash(rel))
+	absBase, err := filepath.Abs(base)
+	if err != nil {
+		return "", err
+	}
+	absFull, err := filepath.Abs(full)
+	if err != nil {
+		return "", err
+	}
+	if !strings.HasPrefix(absFull+string(filepath.Separator), absBase+string(filepath.Separator)) && absFull != absBase {
+		return "", errors.New("path escapes base")
+	}
+	return full, nil
+}
+
+// joinRel: 把 parent rel + name 拼成相对路径（用 /）。空 parent 返回 name。
+func joinRel(parent, name string) string {
+	if parent == "" {
+		return name
+	}
+	return parent + "/" + name
 }
