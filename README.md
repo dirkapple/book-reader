@@ -38,6 +38,17 @@
 └─────────────────────────────────────────┘
 ```
 
+## 下载
+
+去 [Releases](../../releases) 拿你的平台对应包：
+
+- `reader-darwin-arm64.tar.gz` — macOS Apple Silicon
+- `reader-darwin-amd64.tar.gz` — macOS Intel
+- `reader-linux-amd64.tar.gz`  — Linux
+- `reader-windows-amd64.zip`   — Windows
+
+解压后即得到 `reader-server` / `reader.html` / 空 `books/` 等文件。
+
 ## 部署
 
 把以下文件放在**同一目录**：

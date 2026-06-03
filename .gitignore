@@ -1,4 +1,21 @@
+# build artifacts
 dist/
 reader-server
 reader-server.exe
+
+# runtime data
 reader.json
+books/
+
+# internal design docs (kept locally only)
+docs/
+
+# scraped reference (Qidian page source, kept locally only)
+aaa.html
+aaa_files/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
