@@ -220,10 +220,10 @@
     <div class="welcome-box">
       <h1>本地小说阅读器</h1>
       <div class="welcome-actions">
-        <button id="btn-open-dir" class="primary-btn">加载书籍目录</button>
-        <button id="btn-load-config" class="secondary-btn">加载配置文件…</button>
+        <button id="btn-open-dir" class="primary-btn">打开书架</button>
       </div>
       <div id="recent-list" class="recent-list"></div>
+      <div id="server-error" class="restore-banner" hidden></div>
     </div>
   </section>
 
@@ -329,18 +329,20 @@
       <input id="input-bg-reader" class="color-input" type="text" maxlength="7" placeholder="#F3EEE5">
     </div>
     <div class="setting-row">
-      <label>数据</label>
-      <button id="btn-bind-datafile" class="datafile-btn">绑定本地文件…</button>
+      <label>服务</label>
+      <span id="service-status" class="datafile-status" style="flex:1; margin: 0"></span>
     </div>
     <div class="setting-row">
       <label></label>
-      <button id="btn-reset-settings" class="datafile-btn">恢复默认设置</button>
+      <div style="display:flex; gap:8px;">
+        <button id="btn-reset-settings" class="datafile-btn">恢复默认</button>
+        <button id="btn-stop-service" class="datafile-btn">停止服务</button>
+      </div>
     </div>
-    <div id="datafile-status" class="datafile-status"></div>
   </div>
 
   <script>
-    // === storage ===
+    // === config ===
     const FONT_STACKS = {
       sans:    '"Source Han Sans SC", "SourceHanSansSC-Regular", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif',
       pingfang:'"PingFang SC", "Microsoft YaHei", system-ui, sans-serif',
@@ -357,252 +359,77 @@
       fontFamily: "sans",
     };
 
-    // 唯一内存数据源：{ settings, recent: [...], progress: {"dir/file": idx} }
+    // === state ===
     let dataStore = { settings: { ...DEFAULT_SETTINGS }, recent: [], progress: {} };
-    let dataFileHandle = null;   // 绑定的 reader-data.json handle；null 则用 localStorage
+    let serverOnline = false;
+    let saveTimer = null;
+    const state = {
+      books: [],
+      dirName: "",
+      currentBook: null,
+    };
 
-    function loadFromLocalStorage() {
-      const out = { settings: { ...DEFAULT_SETTINGS }, recent: [], progress: {} };
-      try {
-        const raw = localStorage.getItem("settings");
-        if (raw) Object.assign(out.settings, JSON.parse(raw));
-      } catch {}
-      try { out.recent = JSON.parse(localStorage.getItem("recent") || "[]"); } catch {}
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && k.startsWith("progress:")) {
-          const v = parseInt(localStorage.getItem(k), 10);
-          if (!isNaN(v)) out.progress[k.slice(9)] = v;
-        }
-      }
-      return out;
+    // === API ===
+    async function api(path, opts) {
+      const r = await fetch(path, opts);
+      if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
+      return r;
     }
+    async function apiHealth()      { return (await api("/api/health")).json(); }
+    async function apiList()        { return (await api("/api/list")).json(); }
+    async function apiFile(name)    { return (await api("/api/file/" + encodeURIComponent(name))).json(); }
+    async function apiGetConfig()   { return (await api("/api/config")).json(); }
+    async function apiPutConfig(d)  { return api("/api/config", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(d) }); }
+    async function apiShutdown()    { return api("/api/shutdown", { method: "POST" }); }
 
-    async function flush() {
-      if (dataFileHandle) {
-        try {
-          const w = await dataFileHandle.createWritable();
-          await w.write(JSON.stringify(dataStore, null, 2));
-          await w.close();
-          return;
-        } catch (e) {
-          showError("写入数据文件失败：" + e.message);
-        }
-      }
-      // 兜底：仍写 localStorage（仅在未绑定文件或写文件失败时）
-      try {
-        localStorage.setItem("settings", JSON.stringify(dataStore.settings));
-        localStorage.setItem("recent", JSON.stringify(dataStore.recent));
-        for (const k of Object.keys(dataStore.progress)) {
-          localStorage.setItem("progress:" + k, String(dataStore.progress[k]));
-        }
-      } catch {}
-    }
-
+    // === storage (debounced flush to server) ===
     function loadSettings() { return { ...dataStore.settings }; }
-    function saveSettings(s) { dataStore.settings = { ...s }; flush(); }
+    function saveSettings(s) { dataStore.settings = { ...s }; scheduleFlush(); }
 
     function loadRecent() { return dataStore.recent.slice(); }
-    function pushRecent(dir, file) {
-      const r = dataStore.recent.filter(x => !(x.dir === dir && x.file === file));
-      r.unshift({ dir, file, lastOpenedAt: Date.now() });
-      dataStore.recent = r.slice(0, 10);
-      flush();
+    function pushRecent(file) {
+      const r = dataStore.recent.filter(x => x.file !== file);
+      r.unshift({ file, lastOpenedAt: Date.now() });
+      dataStore.recent = r.slice(0, 20);
+      scheduleFlush();
     }
 
-    function loadProgress(dir, file) {
-      const v = dataStore.progress[`${dir}/${file}`];
+    function loadProgress(file) {
+      const v = dataStore.progress[file];
       return typeof v === "number" ? v : 0;
     }
-    function saveProgress(dir, file, chapterIndex) {
-      dataStore.progress[`${dir}/${file}`] = chapterIndex;
-      flush();
+    function saveProgress(file, chapterIndex) {
+      dataStore.progress[file] = chapterIndex;
+      scheduleFlush();
     }
 
-    // === idb (directory handle persistence) ===
-    const IDB_NAME = "reader-idb";
-    const IDB_STORE = "handles";
-    function idbOpen() {
-      return new Promise((resolve, reject) => {
-        const req = indexedDB.open(IDB_NAME, 1);
-        req.onupgradeneeded = () => req.result.createObjectStore(IDB_STORE);
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-      });
+    function scheduleFlush() {
+      if (saveTimer) clearTimeout(saveTimer);
+      saveTimer = setTimeout(flush, 300);
     }
-    async function idbPutHandle(dirName, handle) {
-      const db = await idbOpen();
-      return new Promise((resolve, reject) => {
-        const tx = db.transaction(IDB_STORE, "readwrite");
-        tx.objectStore(IDB_STORE).put(handle, dirName);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-      });
-    }
-    async function idbGetHandle(dirName) {
-      const db = await idbOpen();
-      return new Promise((resolve, reject) => {
-        const tx = db.transaction(IDB_STORE, "readonly");
-        const req = tx.objectStore(IDB_STORE).get(dirName);
-        req.onsuccess = () => resolve(req.result || null);
-        req.onerror = () => reject(req.error);
-      });
-    }
-
-    // === data file binding ===
-    const DATAFILE_KEY = "__datafile__";
-
-    async function ensurePermission(handle, mode) {
-      let perm = await handle.queryPermission({ mode });
-      if (perm === "granted") return true;
-      try { perm = await handle.requestPermission({ mode }); } catch { perm = "denied"; }
-      return perm === "granted";
-    }
-
-    async function bindDataFile() {
-      let handle;
-      try {
-        handle = await window.showSaveFilePicker({
-          suggestedName: "reader-data.json",
-          types: [{ description: "Reader data", accept: { "application/json": [".json"] } }],
-        });
-      } catch (e) {
-        if (e.name === "AbortError") return;
-        showError("绑定失败：" + e.message);
-        return;
-      }
-      dataFileHandle = handle;
-      try { await idbPutHandle(DATAFILE_KEY, handle); } catch {}
-      await flush();
-      showError("已绑定数据文件：" + handle.name);
-    }
-
-    // 选已存在的 reader.json 加载并绑定
-    async function loadConfigFile() {
-      let handle;
-      try {
-        const [h] = await window.showOpenFilePicker({
-          types: [{ description: "Reader data", accept: { "application/json": [".json"] } }],
-          multiple: false,
-        });
-        handle = h;
-      } catch (e) {
-        if (e.name === "AbortError") return;
-        showError("加载失败：" + e.message);
-        return;
-      }
-      // 升级到读写权限以便后续自动同步
-      const ok = await ensurePermission(handle, "readwrite");
-      if (!ok) { showError("未授权读写文件"); return; }
-      try {
-        await readAndApplyDataFile(handle);
-        pendingDataFileHandle = null;
-        try { await idbPutHandle(DATAFILE_KEY, handle); } catch {}
-        applySettings(loadSettings());
-        renderWelcome();
-        renderDataFileStatus();
-        showError("已加载：" + handle.name);
-      } catch (e) {
-        showError("读取配置文件失败：" + e.message);
-      }
-    }
-
-    let pendingDataFileHandle = null; // 启动时找到但还没拿到权限的 handle
-
-    async function readAndApplyDataFile(handle) {
-      const file = await handle.getFile();
-      const text = await file.text();
-      if (text.trim()) {
-        const obj = JSON.parse(text);
-        if (obj && typeof obj === "object") {
-          dataStore = {
-            settings: { ...DEFAULT_SETTINGS, ...(obj.settings || {}) },
-            recent: Array.isArray(obj.recent) ? obj.recent : [],
-            progress: obj.progress && typeof obj.progress === "object" ? obj.progress : {},
-          };
-        }
-      }
-      dataFileHandle = handle;
-    }
-
-    // 启动期：仅查询权限，不能 requestPermission（需要用户手势）
-    async function tryRestoreDataFile() {
-      let handle = null;
-      try { handle = await idbGetHandle(DATAFILE_KEY); } catch {}
-      if (!handle) return false;
-      const perm = await handle.queryPermission({ mode: "readwrite" });
-      if (perm === "granted") {
-        try { await readAndApplyDataFile(handle); return true; }
-        catch (e) { showError("读取数据文件失败：" + e.message); return false; }
-      }
-      // 未授权 → 暂存，等用户点击恢复
-      pendingDataFileHandle = handle;
-      return false;
-    }
-
-    // 用户手势触发：请求权限并恢复
-    async function restorePendingDataFile() {
-      if (!pendingDataFileHandle) return false;
-      const ok = await ensurePermission(pendingDataFileHandle, "readwrite");
-      if (!ok) { showError("未授权访问数据文件"); return false; }
-      try {
-        await readAndApplyDataFile(pendingDataFileHandle);
-        pendingDataFileHandle = null;
-        applySettings(loadSettings());
-        renderWelcome();
-        renderDataFileStatus();
-        return true;
-      } catch (e) {
-        showError("读取数据文件失败：" + e.message);
-        return false;
-      }
-    }
-
-    // === decode ===
-    function decodeBuffer(buf) {
-      // 先试 UTF-8
-      const utf8 = new TextDecoder("utf-8", { fatal: false }).decode(buf);
-      const replaceCount = (utf8.match(/�/g) || []).length;
-      const ratio = utf8.length ? replaceCount / utf8.length : 0;
-      if (ratio < 0.01) return { text: utf8, encoding: "utf-8", suspicious: false };
-
-      // 回退 GBK
-      try {
-        const gbk = new TextDecoder("gbk").decode(buf);
-        const gbkReplaceCount = (gbk.match(/�/g) || []).length;
-        const gbkRatio = gbk.length ? gbkReplaceCount / gbk.length : 0;
-        if (gbkRatio < 0.01) return { text: gbk, encoding: "gbk", suspicious: false };
-        return { text: gbk, encoding: "gbk", suspicious: true };
-      } catch {
-        return { text: utf8, encoding: "utf-8", suspicious: true };
-      }
+    async function flush() {
+      saveTimer = null;
+      try { await apiPutConfig(dataStore); }
+      catch (e) { showError("保存失败：" + e.message); }
     }
 
     // === parse ===
     const CHAPTER_RE = /^\s*第[一二三四五六七八九十百千万零〇0-9]+章[\s\S]{0,30}?$/;
-
     function parseChapters(text, fallbackTitle) {
       const lines = text.split(/\r?\n/);
       const chapters = [];
       let current = null;
-
       for (const line of lines) {
         if (CHAPTER_RE.test(line)) {
           if (current) chapters.push(current);
-          current = { index: chapters.length, title: line.trim(), contentLines: [] };
+          current = { title: line.trim(), contentLines: [] };
         } else if (current) {
           current.contentLines.push(line);
         }
-        // 标题前的内容丢弃（前言一般极少）
       }
       if (current) chapters.push(current);
-
       if (chapters.length === 0) {
-        return [{
-          index: 0,
-          title: fallbackTitle,
-          content: text.trim(),
-        }];
+        return [{ index: 0, title: fallbackTitle, content: text.trim() }];
       }
       return chapters
         .map(c => ({ title: c.title, content: c.contentLines.join("\n").trim() }))
@@ -611,13 +438,6 @@
     }
 
     // === views ===
-    const state = {
-      dirHandle: null,    // FileSystemDirectoryHandle 或 null
-      dirName: "",
-      files: [],          // [{name, handle}]
-      currentBook: null,  // {dirName, fileName, chapters:[], index:0}
-    };
-
     function showView(id) {
       for (const v of document.querySelectorAll(".view")) v.hidden = (v.id !== id);
     }
@@ -630,9 +450,7 @@
       root.style.setProperty("--max-width", s.maxWidth + "px");
       root.style.setProperty("--bg-page", s.bgPage);
       root.style.setProperty("--bg-reader", s.bgReader);
-      const stack = FONT_STACKS[s.fontFamily] || FONT_STACKS.sans;
-      root.style.setProperty("--reader-font", stack);
-      // 同步设置面板的 active 状态
+      root.style.setProperty("--reader-font", FONT_STACKS[s.fontFamily] || FONT_STACKS.sans);
       for (const group of document.querySelectorAll(".seg-group")) {
         const key = group.dataset.key;
         const val = String(s[key]);
@@ -640,73 +458,45 @@
           b.classList.toggle("active", b.dataset.value === val);
         }
       }
-      // 同步颜色输入框
       const inBg = document.getElementById("input-bg-page");
       const inRd = document.getElementById("input-bg-reader");
       if (inBg && document.activeElement !== inBg) inBg.value = s.bgPage;
       if (inRd && document.activeElement !== inRd) inRd.value = s.bgReader;
     }
 
-    async function recentItemStatus(rec) {
-      // 同会话已经在用同名目录
-      if (state.dirHandle && state.dirName === rec.dir) return "ready";
-      let handle = null;
-      try { handle = await idbGetHandle(rec.dir); } catch {}
-      if (!handle) return "need-pick";
-      const perm = await handle.queryPermission({ mode: "read" });
-      return perm === "granted" ? "ready" : "need-grant";
-    }
-
     function renderWelcome() {
       const recent = loadRecent();
       const box = document.getElementById("recent-list");
       const parts = [];
-      if (pendingDataFileHandle) {
-        parts.push(`<div class="restore-banner">
-          检测到本地数据文件 <b>${escapeHtml(pendingDataFileHandle.name)}</b>，
-          <a href="#" id="link-restore-data">点此恢复进度</a>
-        </div>`);
-      }
       if (recent.length > 0) {
-        parts.push("<h3>最近打开</h3>" + recent.map((r, i) =>
+        parts.push("<h3>最近阅读</h3>" + recent.map((r, i) =>
           `<div class="recent-item" data-i="${i}">
-             <div class="recent-line">
-               <span class="recent-title">${escapeHtml(r.file)}</span>
-               <span class="recent-tag" data-i="${i}"></span>
-             </div>
-             <div class="recent-meta">${escapeHtml(r.dir)}</div>
+             <div class="recent-line"><span class="recent-title">${escapeHtml(r.file)}</span></div>
            </div>`
         ).join(""));
       }
       box.innerHTML = parts.join("");
-      const link = box.querySelector("#link-restore-data");
-      if (link) link.addEventListener("click", async e => {
-        e.preventDefault();
-        await restorePendingDataFile();
-      });
       for (const el of box.querySelectorAll(".recent-item")) {
-        el.addEventListener("click", () => onRecentClick(recent[parseInt(el.dataset.i,10)]));
+        el.addEventListener("click", () => openBook(recent[parseInt(el.dataset.i,10)].file));
       }
-      // 异步标注每项的状态
-      recent.forEach(async (r, i) => {
-        const status = await recentItemStatus(r);
-        const tag = box.querySelector(`.recent-tag[data-i="${i}"]`);
-        if (!tag) return;
-        if (status === "ready")           { tag.textContent = "直达"; tag.className = "recent-tag tag-ready"; }
-        else if (status === "need-grant") { tag.textContent = "1 步授权"; tag.className = "recent-tag tag-grant"; }
-        else                              { tag.textContent = "需选目录"; tag.className = "recent-tag tag-pick"; }
-      });
+      const errEl = document.getElementById("server-error");
+      if (!serverOnline) {
+        errEl.textContent = "服务未连接。请确认 reader-server 已在运行。";
+        errEl.hidden = false;
+      } else {
+        errEl.hidden = true;
+      }
     }
 
     function renderLibrary() {
-      document.getElementById("library-dir-name").textContent = state.dirName;
+      document.getElementById("library-dir-name").textContent = state.dirName || "books";
       const ul = document.getElementById("library-list");
-      if (state.files.length === 0) {
-        ul.innerHTML = "<li>该目录没有 txt 文件</li>";
+      if (state.books.length === 0) {
+        ul.innerHTML = "<li>books/ 目录为空，请把 txt 放进去再刷新</li>";
         return;
       }
-      ul.innerHTML = state.files.map((f, i) => {
-        const progress = loadProgress(state.dirName, f.name);
+      ul.innerHTML = state.books.map((f, i) => {
+        const progress = loadProgress(f.name);
         const meta = progress > 0 ? `上次读到第 ${progress + 1} 章` : "尚未阅读";
         return `<li data-i="${i}">
           <div class="book-title">${escapeHtml(f.name.replace(/\.txt$/i, ""))}</div>
@@ -714,7 +504,7 @@
         </li>`;
       }).join("");
       for (const li of ul.querySelectorAll("li[data-i]")) {
-        li.addEventListener("click", () => openBook(state.files[parseInt(li.dataset.i,10)]));
+        li.addEventListener("click", () => openBook(state.books[parseInt(li.dataset.i,10)].name));
       }
     }
 
@@ -723,7 +513,6 @@
       const ch = book.chapters[book.index];
       document.getElementById("bc-book").textContent = book.fileName.replace(/\.txt$/i, "");
       document.getElementById("bc-chapter").textContent = ch.title;
-
       const html = [`<h1>${escapeHtml(ch.title)}</h1>`];
       for (const para of ch.content.split(/\n+/)) {
         const t = para.trim();
@@ -731,7 +520,6 @@
       }
       document.getElementById("reader-content").innerHTML = html.join("");
       window.scrollTo(0, 0);
-
       document.getElementById("btn-prev-chapter").disabled = (book.index === 0);
       document.getElementById("btn-next-chapter").disabled = (book.index === book.chapters.length - 1);
     }
@@ -740,12 +528,12 @@
       const book = state.currentBook;
       if (idx < 0 || idx >= book.chapters.length) return;
       book.index = idx;
-      saveProgress(book.dirName, book.fileName, idx);
+      saveProgress(book.fileName, idx);
       renderReader();
     }
 
     function escapeHtml(s) {
-      return s.replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+      return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
     }
 
     function showError(msg) {
@@ -755,101 +543,64 @@
       setTimeout(() => { el.hidden = true; }, 5000);
     }
 
-    // === directory & file opening ===
-    async function openDirectory() {
-      let handle;
+    // === actions ===
+    async function openLibrary() {
       try {
-        handle = await window.showDirectoryPicker();
+        const r = await apiList();
+        state.books = r.books || [];
+        state.dirName = r.dirName || "books";
+        renderLibrary();
+        showView("view-library");
       } catch (e) {
-        if (e.name === "AbortError") return;
-        showError("无法打开目录：" + e.message);
-        return;
+        showError("无法列出书籍：" + e.message);
       }
-      await loadDirectory(handle);
     }
 
-    async function loadDirectory(handle) {
-      state.dirHandle = handle;
-      state.dirName = handle.name;
-      state.files = [];
-      for await (const entry of handle.values()) {
-        if (entry.kind === "file" && /\.txt$/i.test(entry.name)) {
-          state.files.push({ name: entry.name, handle: entry });
-        }
-      }
-      state.files.sort((a, b) => a.name.localeCompare(b.name, "zh"));
-      try { await idbPutHandle(handle.name, handle); } catch {}
-      renderLibrary();
-      showView("view-library");
-    }
-
-    async function openBook(fileEntry) {
-      let file, buf;
+    async function openBook(fileName) {
       try {
-        file = await fileEntry.handle.getFile();
-        buf = await file.arrayBuffer();
+        const r = await apiFile(fileName);
+        if (r.suspicious) showError("可能编码异常，文字或有乱码");
+        const chapters = parseChapters(r.text, fileName.replace(/\.txt$/i, ""));
+        const startIndex = Math.max(0, Math.min(loadProgress(fileName), chapters.length - 1));
+        state.currentBook = { fileName, chapters, index: startIndex };
+        renderReader();
+        showView("view-reader");
+        pushRecent(fileName);
       } catch (e) {
-        showError("文件读取失败：" + e.message);
-        return;
+        showError("打开失败：" + e.message);
       }
-      const { text, suspicious } = decodeBuffer(buf);
-      if (suspicious) showError("可能编码异常，文字或有乱码");
-      const fallbackTitle = fileEntry.name.replace(/\.txt$/i, "");
-      const chapters = parseChapters(text, fallbackTitle);
-      const startIndex = Math.min(loadProgress(state.dirName, fileEntry.name), chapters.length - 1);
-      state.currentBook = {
-        dirName: state.dirName,
-        fileName: fileEntry.name,
-        chapters,
-        index: Math.max(0, startIndex),
-      };
-      renderReader();
-      showView("view-reader");
-      pushRecent(state.dirName, fileEntry.name);
     }
 
-    async function onRecentClick(rec) {
-      // 已有当前目录句柄 → 直接打开
-      if (state.dirHandle && state.dirName === rec.dir) {
-        const f = state.files.find(x => x.name === rec.file);
-        if (!f) { showError(`目录中找不到 ${rec.file}`); return; }
-        return openBook(f);
+    function openToc() {
+      const book = state.currentBook;
+      if (!book) return;
+      document.getElementById("toc-book-name").textContent = book.fileName.replace(/\.txt$/i, "");
+      const ul = document.getElementById("toc-list");
+      ul.innerHTML = book.chapters.map((c, i) =>
+        `<li data-i="${i}" class="${i === book.index ? 'current' : ''}">${escapeHtml(c.title)}</li>`
+      ).join("");
+      for (const li of ul.querySelectorAll("li")) {
+        li.addEventListener("click", () => { goToChapter(parseInt(li.dataset.i, 10)); closeToc(); });
       }
-      // 否则尝试从 IDB 恢复
-      let handle = null;
-      try { handle = await idbGetHandle(rec.dir); } catch {}
-      if (handle) {
-        let perm = await handle.queryPermission({ mode: "read" });
-        if (perm !== "granted") {
-          try { perm = await handle.requestPermission({ mode: "read" }); }
-          catch { perm = "denied"; }
-        }
-        if (perm === "granted") {
-          await loadDirectory(handle);
-          const f = state.files.find(x => x.name === rec.file);
-          if (!f) { showError(`目录中找不到 ${rec.file}`); return; }
-          return openBook(f);
-        }
-      }
-      // 兜底：引导重选目录
-      await openDirectory();
-      if (state.dirHandle && state.dirName === rec.dir) {
-        const f = state.files.find(x => x.name === rec.file);
-        if (f) openBook(f);
-      }
+      document.getElementById("toc-overlay").hidden = false;
+    }
+    function closeToc() { document.getElementById("toc-overlay").hidden = true; }
+    function toggleSettings() {
+      const el = document.getElementById("settings-popover");
+      el.hidden = !el.hidden;
+      if (!el.hidden) renderServiceStatus();
+    }
+    function renderServiceStatus() {
+      const el = document.getElementById("service-status");
+      el.textContent = serverOnline ? "运行中" : "未连接";
+      el.style.color = serverOnline ? "#2c662d" : "#b00";
     }
 
     // === events ===
     function bindEvents() {
-      document.getElementById("btn-open-dir").addEventListener("click", openDirectory);
-      document.getElementById("btn-load-config").addEventListener("click", loadConfigFile);
-      document.getElementById("link-change-dir").addEventListener("click", e => {
-        e.preventDefault(); openDirectory();
-      });
-      document.getElementById("btn-switch").addEventListener("click", () => {
-        if (state.dirHandle) showView("view-library");
-        else openDirectory();
-      });
+      document.getElementById("btn-open-dir").addEventListener("click", openLibrary);
+      document.getElementById("link-change-dir").addEventListener("click", e => { e.preventDefault(); openLibrary(); });
+      document.getElementById("btn-switch").addEventListener("click", openLibrary);
 
       document.getElementById("btn-prev-chapter").addEventListener("click",
         () => goToChapter(state.currentBook.index - 1));
@@ -863,12 +614,7 @@
       document.getElementById("btn-settings-close").addEventListener("click", () => {
         document.getElementById("settings-popover").hidden = true;
       });
-      document.getElementById("btn-bind-datafile").addEventListener("click", async () => {
-        await bindDataFile();
-        renderDataFileStatus();
-      });
 
-      // 设置面板分段按钮
       for (const group of document.querySelectorAll(".seg-group")) {
         group.addEventListener("click", e => {
           const btn = e.target.closest("button[data-value]");
@@ -886,7 +632,6 @@
         });
       }
 
-      // 颜色输入框
       const bindColorInput = (id, key) => {
         const el = document.getElementById(id);
         const apply = () => {
@@ -903,7 +648,6 @@
       bindColorInput("input-bg-page", "bgPage");
       bindColorInput("input-bg-reader", "bgReader");
 
-      // 重置按钮
       document.getElementById("btn-reset-settings").addEventListener("click", () => {
         if (!confirm("确定恢复默认设置？")) return;
         const s = { ...DEFAULT_SETTINGS };
@@ -911,7 +655,14 @@
         applySettings(s);
       });
 
-      // 键盘
+      document.getElementById("btn-stop-service").addEventListener("click", async () => {
+        if (!confirm("停止 reader-server 后页面将无法读取数据，确定？")) return;
+        try { await apiShutdown(); } catch {}
+        serverOnline = false;
+        renderServiceStatus();
+        showError("服务已停止");
+      });
+
       document.addEventListener("keydown", e => {
         if (e.key === "Escape") {
           document.getElementById("toc-overlay").hidden = true;
@@ -925,59 +676,27 @@
       });
     }
 
-    function openToc() {
-      const book = state.currentBook;
-      if (!book) return;
-      document.getElementById("toc-book-name").textContent =
-        book.fileName.replace(/\.txt$/i, "");
-      const ul = document.getElementById("toc-list");
-      ul.innerHTML = book.chapters.map((c, i) =>
-        `<li data-i="${i}" class="${i === book.index ? 'current' : ''}">${escapeHtml(c.title)}</li>`
-      ).join("");
-      for (const li of ul.querySelectorAll("li")) {
-        li.addEventListener("click", () => {
-          goToChapter(parseInt(li.dataset.i, 10));
-          closeToc();
-        });
-      }
-      document.getElementById("toc-overlay").hidden = false;
-    }
-    function closeToc() {
-      document.getElementById("toc-overlay").hidden = true;
-    }
-
-    function toggleSettings() {
-      const el = document.getElementById("settings-popover");
-      el.hidden = !el.hidden;
-      if (!el.hidden) renderDataFileStatus();
-    }
-
-    function renderDataFileStatus() {
-      const el = document.getElementById("datafile-status");
-      if (dataFileHandle) {
-        el.textContent = `已绑定：${dataFileHandle.name}`;
-      } else if (pendingDataFileHandle) {
-        el.innerHTML = `已绑定 <b>${escapeHtml(pendingDataFileHandle.name)}</b>，但需要授权 ` +
-          `<a href="#" id="link-restore-data">立即恢复</a>`;
-        el.querySelector("#link-restore-data").addEventListener("click", async e => {
-          e.preventDefault();
-          await restorePendingDataFile();
-        });
-      } else {
-        el.textContent = "未绑定（数据存于浏览器）";
-      }
-    }
-
     // === startup ===
     async function init() {
-      // 先尝试从已绑定的数据文件恢复
-      const restored = await tryRestoreDataFile();
-      if (!restored) dataStore = loadFromLocalStorage();
+      try { await apiHealth(); serverOnline = true; } catch { serverOnline = false; }
+
+      if (serverOnline) {
+        try {
+          const cfg = await apiGetConfig();
+          if (cfg && typeof cfg === "object") {
+            dataStore = {
+              settings: { ...DEFAULT_SETTINGS, ...(cfg.settings || {}) },
+              recent: Array.isArray(cfg.recent) ? cfg.recent : [],
+              progress: cfg.progress && typeof cfg.progress === "object" ? cfg.progress : {},
+            };
+          }
+        } catch {}
+      }
 
       applySettings(loadSettings());
       renderWelcome();
       bindEvents();
-      renderDataFileStatus();
+      renderServiceStatus();
       showView("view-welcome");
     }
     init();
