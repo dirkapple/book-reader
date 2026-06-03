@@ -15,6 +15,7 @@
       --card-bg: #fff;
       --card-shadow: 0 2px 6px rgba(0,0,0,0.08);
       --font-size: 18px;
+      --title-size: 28px;
       --line-height: 1.8;
       --max-width: 720px;
     }
@@ -92,19 +93,19 @@
     .reader-content {
       max-width: var(--max-width);
       margin: 0 auto;
-      padding: 40px 36px;
+      padding: 40px 25px;
       font-size: var(--font-size);
       line-height: var(--line-height);
     }
     .reader-content h1 {
-      font-size: 1.6em; color: var(--title);
+      font-size: var(--title-size); color: var(--title);
       text-align: left; margin: 0 0 32px;
     }
     .reader-content p { text-indent: 2em; margin: 0 0 1em; }
     .chapter-nav {
       display: flex; justify-content: space-between;
       max-width: var(--max-width); margin: 0 auto;
-      padding: 0 36px 40px;
+      padding: 0 25px 40px;
     }
     .chapter-nav button {
       background: var(--card-bg); border: 1px solid #ccc;
@@ -268,6 +269,16 @@
       </div>
     </div>
     <div class="setting-row">
+      <label>标题</label>
+      <div id="setting-title-size" class="seg-group" data-key="titleSize">
+        <button data-value="22">22</button>
+        <button data-value="26">26</button>
+        <button data-value="28">28</button>
+        <button data-value="32">32</button>
+        <button data-value="36">36</button>
+      </div>
+    </div>
+    <div class="setting-row">
       <label>行距</label>
       <div id="setting-line-height" class="seg-group" data-key="lineHeight">
         <button data-value="1.6">1.6</button>
@@ -321,6 +332,7 @@
     };
     const DEFAULT_SETTINGS = {
       fontSize: 18,
+      titleSize: 28,
       lineHeight: 1.8,
       maxWidth: 720,
       bgPage: "#EBE6DA",
@@ -566,6 +578,7 @@
     function applySettings(s) {
       const root = document.documentElement;
       root.style.setProperty("--font-size", s.fontSize + "px");
+      root.style.setProperty("--title-size", s.titleSize + "px");
       root.style.setProperty("--line-height", String(s.lineHeight));
       root.style.setProperty("--max-width", s.maxWidth + "px");
       root.style.setProperty("--bg-page", s.bgPage);
