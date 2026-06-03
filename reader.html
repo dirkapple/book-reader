@@ -231,7 +231,6 @@
   <section id="view-library" class="view" hidden>
     <header class="library-header">
       <span id="library-dir-name"></span>
-      <a href="#" id="link-change-dir">换个目录</a>
     </header>
     <ul id="library-list" class="library-list"></ul>
   </section>
@@ -599,7 +598,6 @@
     // === events ===
     function bindEvents() {
       document.getElementById("btn-open-dir").addEventListener("click", openLibrary);
-      document.getElementById("link-change-dir").addEventListener("click", e => { e.preventDefault(); openLibrary(); });
       document.getElementById("btn-switch").addEventListener("click", openLibrary);
 
       document.getElementById("btn-prev-chapter").addEventListener("click",
