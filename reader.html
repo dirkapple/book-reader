@@ -47,6 +47,12 @@
     }
     .recent-list .recent-item:hover { background: rgba(0,0,0,0.04); }
     .recent-list .recent-meta { color: var(--muted); font-size: 13px; }
+    .restore-banner {
+      background: #fff7e0; border: 1px solid #e8d894;
+      padding: 10px 14px; border-radius: 6px;
+      margin-bottom: 16px; font-size: 14px;
+    }
+    .restore-banner a { color: var(--accent); }
 
     /* --- 书目页 --- */
     .library-header {
@@ -404,26 +410,50 @@
       showError("已绑定数据文件：" + handle.name);
     }
 
+    let pendingDataFileHandle = null; // 启动时找到但还没拿到权限的 handle
+
+    async function readAndApplyDataFile(handle) {
+      const file = await handle.getFile();
+      const text = await file.text();
+      if (text.trim()) {
+        const obj = JSON.parse(text);
+        if (obj && typeof obj === "object") {
+          dataStore = {
+            settings: { ...DEFAULT_SETTINGS, ...(obj.settings || {}) },
+            recent: Array.isArray(obj.recent) ? obj.recent : [],
+            progress: obj.progress && typeof obj.progress === "object" ? obj.progress : {},
+          };
+        }
+      }
+      dataFileHandle = handle;
+    }
+
+    // 启动期：仅查询权限，不能 requestPermission（需要用户手势）
     async function tryRestoreDataFile() {
       let handle = null;
       try { handle = await idbGetHandle(DATAFILE_KEY); } catch {}
       if (!handle) return false;
-      const ok = await ensurePermission(handle, "readwrite");
-      if (!ok) return false;
+      const perm = await handle.queryPermission({ mode: "readwrite" });
+      if (perm === "granted") {
+        try { await readAndApplyDataFile(handle); return true; }
+        catch (e) { showError("读取数据文件失败：" + e.message); return false; }
+      }
+      // 未授权 → 暂存，等用户点击恢复
+      pendingDataFileHandle = handle;
+      return false;
+    }
+
+    // 用户手势触发：请求权限并恢复
+    async function restorePendingDataFile() {
+      if (!pendingDataFileHandle) return false;
+      const ok = await ensurePermission(pendingDataFileHandle, "readwrite");
+      if (!ok) { showError("未授权访问数据文件"); return false; }
       try {
-        const file = await handle.getFile();
-        const text = await file.text();
-        if (text.trim()) {
-          const obj = JSON.parse(text);
-          if (obj && typeof obj === "object") {
-            dataStore = {
-              settings: { ...DEFAULT_SETTINGS, ...(obj.settings || {}) },
-              recent: Array.isArray(obj.recent) ? obj.recent : [],
-              progress: obj.progress && typeof obj.progress === "object" ? obj.progress : {},
-            };
-          }
-        }
-        dataFileHandle = handle;
+        await readAndApplyDataFile(pendingDataFileHandle);
+        pendingDataFileHandle = null;
+        applySettings(loadSettings());
+        renderWelcome();
+        renderDataFileStatus();
         return true;
       } catch (e) {
         showError("读取数据文件失败：" + e.message);
@@ -513,13 +543,27 @@
     function renderWelcome() {
       const recent = loadRecent();
       const box = document.getElementById("recent-list");
-      if (recent.length === 0) { box.innerHTML = ""; return; }
-      box.innerHTML = "<h3>最近打开</h3>" + recent.map((r, i) =>
-        `<div class="recent-item" data-i="${i}">
-           <div>${escapeHtml(r.file)}</div>
-           <div class="recent-meta">${escapeHtml(r.dir)}</div>
-         </div>`
-      ).join("");
+      const parts = [];
+      if (pendingDataFileHandle) {
+        parts.push(`<div class="restore-banner">
+          检测到本地数据文件 <b>${escapeHtml(pendingDataFileHandle.name)}</b>，
+          <a href="#" id="link-restore-data">点此恢复进度</a>
+        </div>`);
+      }
+      if (recent.length > 0) {
+        parts.push("<h3>最近打开</h3>" + recent.map((r, i) =>
+          `<div class="recent-item" data-i="${i}">
+             <div>${escapeHtml(r.file)}</div>
+             <div class="recent-meta">${escapeHtml(r.dir)}</div>
+           </div>`
+        ).join(""));
+      }
+      box.innerHTML = parts.join("");
+      const link = box.querySelector("#link-restore-data");
+      if (link) link.addEventListener("click", async e => {
+        e.preventDefault();
+        await restorePendingDataFile();
+      });
       for (const el of box.querySelectorAll(".recent-item")) {
         el.addEventListener("click", () => onRecentClick(recent[parseInt(el.dataset.i,10)]));
       }
@@ -752,9 +796,18 @@
 
     function renderDataFileStatus() {
       const el = document.getElementById("datafile-status");
-      el.textContent = dataFileHandle
-        ? `已绑定：${dataFileHandle.name}`
-        : "未绑定（数据存于浏览器）";
+      if (dataFileHandle) {
+        el.textContent = `已绑定：${dataFileHandle.name}`;
+      } else if (pendingDataFileHandle) {
+        el.innerHTML = `已绑定 <b>${escapeHtml(pendingDataFileHandle.name)}</b>，但需要授权 ` +
+          `<a href="#" id="link-restore-data">立即恢复</a>`;
+        el.querySelector("#link-restore-data").addEventListener("click", async e => {
+          e.preventDefault();
+          await restorePendingDataFile();
+        });
+      } else {
+        el.textContent = "未绑定（数据存于浏览器）";
+      }
     }
 
     // === startup ===
