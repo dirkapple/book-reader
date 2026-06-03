@@ -36,11 +36,19 @@
     #view-welcome { display: flex; align-items: center; justify-content: center; }
     .welcome-box  { text-align: center; padding: 40px; }
     .welcome-box h1 { font-size: 32px; color: var(--title); margin-bottom: 32px; }
+    .welcome-actions {
+      display: flex; gap: 12px; justify-content: center;
+    }
     .primary-btn {
       background: var(--accent); color: #fff; border: none;
       padding: 12px 32px; border-radius: 6px; font-size: 16px;
     }
     .primary-btn:hover { opacity: 0.9; }
+    .secondary-btn {
+      background: transparent; color: var(--accent); border: 1px solid var(--accent);
+      padding: 12px 32px; border-radius: 6px; font-size: 16px;
+    }
+    .secondary-btn:hover { background: rgba(192,57,43,0.06); }
     .recent-list { margin-top: 32px; text-align: left; max-width: 400px; }
     .recent-list .recent-item {
       padding: 8px 12px; border-bottom: 1px solid #ddd;
@@ -205,7 +213,10 @@
   <section id="view-welcome" class="view">
     <div class="welcome-box">
       <h1>本地小说阅读器</h1>
-      <button id="btn-open-dir" class="primary-btn">打开文件夹</button>
+      <div class="welcome-actions">
+        <button id="btn-open-dir" class="primary-btn">加载书籍目录</button>
+        <button id="btn-load-config" class="secondary-btn">加载配置文件…</button>
+      </div>
       <div id="recent-list" class="recent-list"></div>
     </div>
   </section>
@@ -458,6 +469,36 @@
       try { await idbPutHandle(DATAFILE_KEY, handle); } catch {}
       await flush();
       showError("已绑定数据文件：" + handle.name);
+    }
+
+    // 选已存在的 reader.json 加载并绑定
+    async function loadConfigFile() {
+      let handle;
+      try {
+        const [h] = await window.showOpenFilePicker({
+          types: [{ description: "Reader data", accept: { "application/json": [".json"] } }],
+          multiple: false,
+        });
+        handle = h;
+      } catch (e) {
+        if (e.name === "AbortError") return;
+        showError("加载失败：" + e.message);
+        return;
+      }
+      // 升级到读写权限以便后续自动同步
+      const ok = await ensurePermission(handle, "readwrite");
+      if (!ok) { showError("未授权读写文件"); return; }
+      try {
+        await readAndApplyDataFile(handle);
+        pendingDataFileHandle = null;
+        try { await idbPutHandle(DATAFILE_KEY, handle); } catch {}
+        applySettings(loadSettings());
+        renderWelcome();
+        renderDataFileStatus();
+        showError("已加载：" + handle.name);
+      } catch (e) {
+        showError("读取配置文件失败：" + e.message);
+      }
     }
 
     let pendingDataFileHandle = null; // 启动时找到但还没拿到权限的 handle
@@ -773,6 +814,7 @@
     // === events ===
     function bindEvents() {
       document.getElementById("btn-open-dir").addEventListener("click", openDirectory);
+      document.getElementById("btn-load-config").addEventListener("click", loadConfigFile);
       document.getElementById("link-change-dir").addEventListener("click", e => {
         e.preventDefault(); openDirectory();
       });
