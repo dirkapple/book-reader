@@ -22,21 +22,8 @@
 ## 截图
 
 阅读页（仿起点风格）
-
-```
-首页 › 书名 › 第N章 标题
-┌─────────────────────────────────────────┐
-│                                  ┌──┐   │
-│   第32章 连环计                   │目│  │
-│                                  │录│  │
-│   段落正文……                      ├──┤  │
-│                                  │设│  │
-│   ……                             │置│  │
-│                                  ├──┤  │
-│         [上一章]  [下一章]        │书│  │
-│                                  │架│  │
-└─────────────────────────────────────────┘
-```
+![1780475113119](image/README/1780475113119.png)
+![1780475171762](image/README/1780475171762.png)
 
 ## 下载
 
@@ -96,14 +83,14 @@ open http://127.0.0.1:7891/
 
 ## API
 
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| GET | `/api/health` | 健康检查 |
-| GET | `/api/tree?dir=<rel>` | 列出指定目录的子文件夹和 txt（仅当层） |
-| GET | `/api/file/<path>` | 读 txt，返回 `{text, encoding, suspicious}` |
-| GET | `/api/config` | 读 reader.json |
-| POST | `/api/config` | 写 reader.json |
-| POST | `/api/shutdown` | 优雅停止服务 |
+| 方法 | 路径                    | 说明                                          |
+| ---- | ----------------------- | --------------------------------------------- |
+| GET  | `/api/health`         | 健康检查                                      |
+| GET  | `/api/tree?dir=<rel>` | 列出指定目录的子文件夹和 txt（仅当层）        |
+| GET  | `/api/file/<path>`    | 读 txt，返回 `{text, encoding, suspicious}` |
+| GET  | `/api/config`         | 读 reader.json                                |
+| POST | `/api/config`         | 写 reader.json                                |
+| POST | `/api/shutdown`       | 优雅停止服务                                  |
 
 所有路径仅监听 `127.0.0.1`。`safeJoin` 防 `../` 越狱。
 
