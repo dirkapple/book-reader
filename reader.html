@@ -81,7 +81,7 @@
       max-width: calc(var(--max-width) + 120px);
       margin: 0 auto;
       box-shadow: var(--card-shadow);
-      font-family: "Source Han Sans SC", "SourceHanSansSC-Regular", "PingFang SC", "Microsoft YaHei", system-ui, "-apple-system", sans-serif;
+      font-family: var(--reader-font, "Source Han Sans SC", "PingFang SC", sans-serif);
       font-weight: 400;
     }
     .breadcrumb {
@@ -170,7 +170,7 @@
       transform: translateY(-50%);
       background: var(--card-bg); border-radius: 8px;
       box-shadow: var(--card-shadow); padding: 16px;
-      width: 280px; z-index: 80;
+      width: 320px; max-height: 80vh; overflow-y: auto; z-index: 80;
     }
     .popover > header {
       display: flex; justify-content: space-between; align-items: center;
@@ -193,6 +193,10 @@
       padding: 4px 10px; border-radius: 4px; font-size: 13px;
     }
     .datafile-status { color: var(--muted); font-size: 12px; margin-top: 8px; word-break: break-all; }
+    .color-input {
+      width: 100px; padding: 3px 6px; border: 1px solid #ddd; border-radius: 4px;
+      font-family: ui-monospace, Menlo, monospace; font-size: 13px;
+    }
   </style>
 </head>
 <body>
@@ -280,15 +284,49 @@
       </div>
     </div>
     <div class="setting-row">
+      <label>字体</label>
+      <div id="setting-font-family" class="seg-group" data-key="fontFamily">
+        <button data-value="sans">黑体</button>
+        <button data-value="pingfang">苹方</button>
+        <button data-value="song">宋体</button>
+        <button data-value="kai">楷体</button>
+      </div>
+    </div>
+    <div class="setting-row">
+      <label>底色</label>
+      <input id="input-bg-page" class="color-input" type="text" maxlength="7" placeholder="#EBE6DA">
+    </div>
+    <div class="setting-row">
+      <label>纸色</label>
+      <input id="input-bg-reader" class="color-input" type="text" maxlength="7" placeholder="#F3EEE5">
+    </div>
+    <div class="setting-row">
       <label>数据</label>
       <button id="btn-bind-datafile" class="datafile-btn">绑定本地文件…</button>
+    </div>
+    <div class="setting-row">
+      <label></label>
+      <button id="btn-reset-settings" class="datafile-btn">恢复默认设置</button>
     </div>
     <div id="datafile-status" class="datafile-status"></div>
   </div>
 
   <script>
     // === storage ===
-    const DEFAULT_SETTINGS = { fontSize: 18, lineHeight: 1.8, maxWidth: 720 };
+    const FONT_STACKS = {
+      sans:    '"Source Han Sans SC", "SourceHanSansSC-Regular", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif',
+      pingfang:'"PingFang SC", "Microsoft YaHei", system-ui, sans-serif',
+      song:    '"Source Han Serif SC", "Songti SC", "STSong", SimSun, serif',
+      kai:     '"Kaiti SC", "STKaiti", "Kaiti", "BiauKai", serif',
+    };
+    const DEFAULT_SETTINGS = {
+      fontSize: 18,
+      lineHeight: 1.8,
+      maxWidth: 720,
+      bgPage: "#EBE6DA",
+      bgReader: "#F3EEE5",
+      fontFamily: "sans",
+    };
 
     // 唯一内存数据源：{ settings, recent: [...], progress: {"dir/file": idx} }
     let dataStore = { settings: { ...DEFAULT_SETTINGS }, recent: [], progress: {} };
@@ -530,6 +568,10 @@
       root.style.setProperty("--font-size", s.fontSize + "px");
       root.style.setProperty("--line-height", String(s.lineHeight));
       root.style.setProperty("--max-width", s.maxWidth + "px");
+      root.style.setProperty("--bg-page", s.bgPage);
+      root.style.setProperty("--bg-reader", s.bgReader);
+      const stack = FONT_STACKS[s.fontFamily] || FONT_STACKS.sans;
+      root.style.setProperty("--reader-font", stack);
       // 同步设置面板的 active 状态
       for (const group of document.querySelectorAll(".seg-group")) {
         const key = group.dataset.key;
@@ -538,6 +580,11 @@
           b.classList.toggle("active", b.dataset.value === val);
         }
       }
+      // 同步颜色输入框
+      const inBg = document.getElementById("input-bg-page");
+      const inRd = document.getElementById("input-bg-reader");
+      if (inBg && document.activeElement !== inBg) inBg.value = s.bgPage;
+      if (inRd && document.activeElement !== inRd) inRd.value = s.bgReader;
     }
 
     function renderWelcome() {
@@ -745,13 +792,41 @@
           if (!btn) return;
           const key = group.dataset.key;
           const raw = btn.dataset.value;
-          const val = (key === "lineHeight") ? parseFloat(raw) : parseInt(raw, 10);
+          let val;
+          if (key === "lineHeight") val = parseFloat(raw);
+          else if (key === "fontFamily") val = raw;
+          else val = parseInt(raw, 10);
           const s = loadSettings();
           s[key] = val;
           saveSettings(s);
           applySettings(s);
         });
       }
+
+      // 颜色输入框
+      const bindColorInput = (id, key) => {
+        const el = document.getElementById(id);
+        const apply = () => {
+          const v = el.value.trim();
+          if (!/^#[0-9a-fA-F]{6}$/.test(v) && !/^#[0-9a-fA-F]{3}$/.test(v)) return;
+          const s = loadSettings();
+          s[key] = v;
+          saveSettings(s);
+          applySettings(s);
+        };
+        el.addEventListener("input", apply);
+        el.addEventListener("blur", apply);
+      };
+      bindColorInput("input-bg-page", "bgPage");
+      bindColorInput("input-bg-reader", "bgReader");
+
+      // 重置按钮
+      document.getElementById("btn-reset-settings").addEventListener("click", () => {
+        if (!confirm("确定恢复默认设置？")) return;
+        const s = { ...DEFAULT_SETTINGS };
+        saveSettings(s);
+        applySettings(s);
+      });
 
       // 键盘
       document.addEventListener("keydown", e => {
